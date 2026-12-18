@@ -4,7 +4,7 @@
 |---|---|
 | Status | Draft 0.1, design phase. No application code yet |
 | Date | 2026-12-18 |
-| Companion documents | [ARCHITECTURE.md](ARCHITECTURE.md) · [MATH_SPEC.md](MATH_SPEC.md) · [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_CASES.md](TEST_CASES.md) · [AGENTS.md](AGENTS.md) |
+| Companion documents | [PRIVACY_POLICY.md](PRIVACY_POLICY.md) (canonical data-handling policy) · [ARCHITECTURE.md](ARCHITECTURE.md) · [MATH_SPEC.md](MATH_SPEC.md) · [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) · [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [TEST_CASES.md](TEST_CASES.md) · [AGENTS.md](AGENTS.md) |
 
 ---
 
@@ -89,7 +89,7 @@ Each requirement has an ID used in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) an
 ### 5.1 Core data (C1)
 
 - **FR-DATA-1** MUST store recipients with: identity (name, phone, emergency contact), enrollment status and dates, delivery location, meal count and meal type codes, delivery notes, access notes (gate code, pet, key safe), preferred/required time window, language, and flags (needs check-in, lives alone).
-- **FR-DATA-2** MUST separate personal data (name, phone, notes) from operational data (location, meal count, window) so routing, analytics and exports can run without personal data (see [DATABASE_SCHEMA.md §3](DATABASE_SCHEMA.md)).
+- **FR-DATA-2** MUST separate personal data (name, phone, notes) from operational data (location, meal count, window) so components that don't need personal data (optimizer, analytics, logs) run without it, while authorized users, the driver app and authorized exports can use it in full (see [DATABASE_SCHEMA.md §3](DATABASE_SCHEMA.md), [PRIVACY_POLICY.md §5](PRIVACY_POLICY.md)).
 - **FR-DATA-3** MUST store senior centers with address, coordinates, pickup window (meals ready from / until), staging capacity and operating days.
 - **FR-DATA-4** MUST store drivers with contact details, home area (optional, for substitute matching), vehicle capacity (meals), qualifications (e.g. can carry frozen/hot), reimbursement category, active status.
 - **FR-DATA-5** MUST keep every change to these entities in history (who, when, before, after).
@@ -158,7 +158,7 @@ All optimization produces a **proposal** (FR-OPT-1); details in [MATH_SPEC.md](M
 ### 5.8 Driver mobile interface (C13)
 
 - **FR-MOB-1** Installable web app (PWA) usable on common Android and iPhone browsers, large text and touch targets, works with weak or no signal (offline queue).
-- **FR-MOB-2** Shows today's assigned run(s): ordered stops, meal counts and types, access notes, and only the minimum personal data needed to deliver (first name or label, unit, notes).
+- **FR-MOB-2** Shows today's assigned run(s): ordered stops, meal counts and types, and the recipient information needed to deliver: name or display label (configurable), address and unit, access and delivery instructions, and a contact phone if JCOA enables it (PRIVACY_POLICY P5). Nothing beyond what delivery needs.
 - **FR-MOB-3** Navigation hand-off to Google Maps / Apple Maps per stop (and optionally whole-route links within those apps' waypoint limits), plus an in-app map.
 - **FR-MOB-4** Delivery actions: Delivered, Not home, Refused, Problem (with reason list and note). Each action timestamps locally and syncs when online; repeated taps are idempotent.
 - **FR-MOB-5** Optional photo at delivery (configurable per program), compressed on device, location metadata stripped, stored privately.
@@ -168,18 +168,23 @@ All optimization produces a **proposal** (FR-OPT-1); details in [MATH_SPEC.md](M
 
 ### 5.9 History, audit, access control, security (C14)
 
+The production system processes JCOA's real recipient, driver and delivery data; that processing is required, not optional (see [PRIVACY_POLICY.md §3](PRIVACY_POLICY.md)). The requirements below are the safeguards around it; the full policy, including the difference between production and development data, is in PRIVACY_POLICY.md.
+
+- **FR-SEC-0** MUST support authorized production processing of real data: importing JCOA's spreadsheets and records, managing real recipient and driver profiles, geocoding and routing real addresses, maintaining assignments, recording deliveries, mileage and reimbursement, and authorized reporting and exports (PRIVACY_POLICY §3).
 - **FR-SEC-1** Role-based access control: Administrator, Coordinator, Center staff, Driver, Auditor (read-only). Drivers see only their own assigned runs and only on the service date (configurable look-ahead).
-- **FR-SEC-2** Append-only audit log of all writes and of reads of personal data in bulk (exports), with actor, time, entity, action, before/after.
+- **FR-SEC-2** Append-only audit log of all writes and of reads of personal data in bulk (exports), with actor, time, entity, action, before/after (high-sensitivity fields recorded as "changed" without plaintext values, PRIVACY_POLICY S7).
 - **FR-SEC-3** Encryption in transit (TLS) and at rest (disk + column-level encryption for personal fields).
 - **FR-SEC-4** Strong authentication: SSO (Google Workspace / Microsoft 365) or password + TOTP for staff; drivers via per-device enrollment link + PIN.
 - **FR-SEC-5** Data retention policy, configurable: e.g. delivery photos 90 days, delivery records 7 years (to confirm with JCOA), departed recipients' personal data anonymized after N years.
-- **FR-SEC-6** Personal data never sent to third-party services except those listed in an approved data-flow register (ARCHITECTURE.md §9). Geocoding/routing requests carry addresses or coordinates only, never names.
+- **FR-SEC-6** Data sent to external services is minimized and limited to approved integrations listed in the data-flow register (ARCHITECTURE.md §9), with the fields allowed per service in PRIVACY_POLICY §6 (e.g. geocoding gets addresses, routing gets coordinates; neither gets names). Coordinator-initiated Google Sheets import/export may include personal data.
+- **FR-SEC-8** Exports containing personal data are limited to authorized roles and audited with row counts (PRIVACY_POLICY P7).
+- **FR-SEC-9** Delivery photos and driver-device data follow PRIVACY_POLICY S12–S13.
 - **FR-SEC-7** Backups: daily encrypted, tested restore monthly.
 
 ### 5.10 Import/export (C15)
 
-- **FR-IO-1** Import recipients, routes (with stop order), drivers and centers from CSV/XLSX and from Google Sheets (OAuth, read-only scope), with a column-mapping step, validation report, dry-run preview, and idempotent re-import (matching on external IDs or normalized address).
-- **FR-IO-2** Export routes, run sheets (printable PDF), deliveries, mileage and reimbursement to CSV/XLSX and optionally push to a designated Google Sheet.
+- **FR-IO-1** Import JCOA's actual spreadsheets and records (all fields JCOA uses, including names, contact details and delivery instructions): recipients, routes (with stop order), drivers and centers from CSV/XLSX and from Google Sheets (OAuth, read-only scope), with a column-mapping step, validation report, dry-run preview, and idempotent re-import (matching on external IDs or normalized address).
+- **FR-IO-2** Export routes, run sheets (printable PDF), recipient and driver lists, deliveries, mileage and reimbursement to CSV/XLSX and optionally push to a designated Google Sheet. Exports may include personal data for authorized roles (FR-SEC-8).
 - **FR-IO-3** The initial migration from JCOA's current sheets MUST reproduce the existing 51 routes **as they are** (same stops, same order, same drivers) before any optimization, so the first day on the new system looks familiar.
 
 ## 6. Non-functional requirements
@@ -195,7 +200,7 @@ All optimization produces a **proposal** (FR-OPT-1); details in [MATH_SPEC.md](M
 | NFR-7 Accessibility | Coordinator UI and driver app | WCAG 2.1 AA |
 | NFR-8 Maintainability | Test coverage of domain + optimization modules | ≥ 85% lines; invariants property-tested |
 | NFR-9 Portability | No lock-in for core data | All data exportable; open-source stack; self-hostable routing |
-| NFR-10 Privacy | Development and test data | **Synthetic only**. No real recipient data in dev, test, CI, demos or AI tools |
+| NFR-10 Privacy | Data by environment | Production processes real data with the safeguards in PRIVACY_POLICY §5. Development, test, CI and demos use synthetic (or JCOA-approved de-identified) data by default; no real personal data in Git, fixtures, logs or issue trackers, or sent to external AI services without authorization (PRIVACY_POLICY §4, §7) |
 | NFR-11 Auditability | Optimization runs | Reproducible from stored input snapshot + config + seed |
 
 ## 7. Configurable parameters (unconfirmed operational details)
@@ -240,7 +245,7 @@ Each item needs JCOA confirmation. Until confirmed, the design keeps it configur
 | Q7 | Do drivers return to the center (coolers, unused meals)? | Configurable per route; default open | Distance, mileage |
 | Q8 | Reimbursement: rate, which legs, planned vs actual, staff vs volunteer, IRS-rate tracking? | Policy object with all options | Money |
 | Q9 | Are drivers employees, volunteers or contractors? | Mixed; category on driver | Reimbursement, availability |
-| Q10 | What data protection rules apply (state aging-services confidentiality, Older Americans Act program rules, HIPAA if JCOA is a covered entity or business associate)? | Treat as sensitive health-adjacent data; HIPAA-grade controls without claiming compliance | Hosting, contracts (BAA), logging |
+| Q10 | What data protection rules apply (state aging-services confidentiality, Older Americans Act program rules, HIPAA if JCOA is a covered entity or business associate)? | No framework assumed; apply the baseline safeguards in PRIVACY_POLICY §5 until JCOA confirms. Further privacy questions: PRIVACY_POLICY §11 (P1–P12) | Hosting, provider contracts, logging, retention |
 | Q11 | Does JCOA use Google Workspace or Microsoft 365? | Google (they use Sheets) | SSO, Sheets integration |
 | Q12 | Which phones do drivers have; is mobile data reimbursed? | Mixed Android/iPhone, intermittent data | Offline design |
 | Q13 | Who may approve route changes and reimbursements? | Coordinators approve routes; finance approves reimbursement | Roles |

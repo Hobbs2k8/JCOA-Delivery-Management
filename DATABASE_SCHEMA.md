@@ -49,6 +49,8 @@ erDiagram
 
 ## 3. Personal data separation
 
+The production database stores JCOA's **real** recipient and driver data, and the application reads it in full for authorized users (coordinator screens, driver app, authorized exports). Separation below is **data minimization** (components that don't need personal data don't get it) and a target for stronger encryption; it does not limit what production can store. Data categories and rules: [PRIVACY_POLICY.md §2, §5](PRIVACY_POLICY.md).
+
 | Contains personal data (PII) | Pseudonymous / operational |
 |---|---|
 | `recipient_pii`, `driver_pii`, `app_user` (email), `delivery_photo` (image), free-text notes columns marked 🔒 | everything else: `recipient` (id, status, meal counts, window), `delivery_location` (coordinates, normalized address), routes, runs, deliveries, optimization tables |
@@ -497,7 +499,9 @@ CREATE TABLE import_issue (id uuid PRIMARY KEY, import_job_id uuid NOT NULL REFE
 
 ## 7. Retention
 
-| Data | Default retention (configurable, confirm with JCOA, Q10) | Mechanism |
+Retention values are placeholders until JCOA confirms them (PRIVACY_POLICY P4, safeguard S10).
+
+| Data | Default retention (configurable, confirm with JCOA) | Mechanism |
 |---|---|---|
 | Delivery photos | 90 days | `delete_after`, nightly job deletes object + row |
 | Delivery events, deliveries, runs | 7 years | archive partition by year |
@@ -510,6 +514,8 @@ CREATE TABLE import_issue (id uuid PRIMARY KEY, import_job_id uuid NOT NULL REFE
 
 `recipient_status`(pending, active, paused, ended) · `lock_mode`(none, route, driver) · `geocode_source` · `driver_category`(staff, volunteer, contractor) · `exception_kind`(unavailable, available) · `route_status`(active, retired) · `version_source`(import, manual, proposal, insertion, removal) · `assignment_reason` · `run_status` · `temp_kind`(driver_substitution, stop_transfer) · `delivery_outcome` · `event_kind`(start_run, delivered, not_home, refused, problem, finish_run, undo) · `mileage_basis` · `rounding_rule` · `review_status` · `period_status` · `line_kind` · `opt_kind` · `job_status` · `proposal_status` · `change_kind` · `user_role` · `import_source`.
 
-## 9. Synthetic data
+## 9. Synthetic data and real data
 
-`backend/jcoa/synthetic/` generates a complete, seeded dataset matching this schema: ~6 senior centers, 51 routes, ~1,000 locations / ~1,100 recipients with realistic clustering (Gaussian blobs around centers plus rural scatter), 60 drivers with weekly patterns and exceptions, 8 weeks of history (runs, deliveries, mileage), monthly churn (+90/−35). Names come from a fake-name list. Locations are random points snapped to OSM road segments (so routing behaves realistically), with fabricated house numbers; the generator never looks up, geocodes or stores real residents' data, and every synthetic row carries `synthetic = true` in its import metadata. Same seed ⇒ same dataset.
+**Real data** enters production through the import service (`import_job`, PROJECT_SPEC FR-IO-1), which accepts JCOA's actual spreadsheet layouts and all fields JCOA uses; there is no separate "real data" schema. Development and test environments use the synthetic generator below (PRIVACY_POLICY §4).
+
+`backend/jcoa/synthetic/` generates a complete, seeded dataset matching this schema: ~6 senior centers, 51 routes, ~1,000 locations / ~1,100 recipients with realistic clustering (Gaussian blobs around centers plus rural scatter), 60 drivers with weekly patterns and exceptions, 8 weeks of history (runs, deliveries, mileage), monthly churn (+90/−35). Names come from a fake-name list. Locations are random points snapped to OSM road segments (so routing behaves realistically), with fabricated house numbers; the generator never looks up, geocodes or stores real residents' data, and every synthetic row carries `synthetic = true` in its import metadata. Same seed ⇒ same dataset. The generator can also emit spreadsheets in JCOA's real column layouts (once known, DEVELOPMENT_PLAN M0.1) filled with synthetic values, so the production import path is tested end to end.

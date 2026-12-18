@@ -1,6 +1,6 @@
 # JCOA Delivery Management: Development Plan
 
-Status: Draft 0.1 · Requirements: [PROJECT_SPEC.md](PROJECT_SPEC.md) · Tests referenced as `T-…`: [TEST_CASES.md](TEST_CASES.md)
+Status: Draft 0.1 · Requirements: [PROJECT_SPEC.md](PROJECT_SPEC.md) · Data policy: [PRIVACY_POLICY.md](PRIVACY_POLICY.md) · Tests referenced as `T-…`: [TEST_CASES.md](TEST_CASES.md)
 
 ---
 
@@ -8,7 +8,7 @@ Status: Draft 0.1 · Requirements: [PROJECT_SPEC.md](PROJECT_SPEC.md) · Tests r
 
 1. **Ship value early, change routes late.** The first production use is *keeping today's routes as they are* in a better tool (import, view, print, absences, mileage). Optimization goes live only after staff trust the data.
 2. **Correctness before cleverness.** The verifier and database invariants come before any optimizer.
-3. **Synthetic data only until Phase 9 pilot.** Real data enters only the production environment, after the security review.
+3. **Build for real data, develop with synthetic data** ([PRIVACY_POLICY.md](PRIVACY_POLICY.md)). Production features that handle JCOA's real data (import of the actual sheets, profiles, addresses, exports) are built from Phase 3 onward and tested with synthetic values in JCOA's real layouts. Development, CI and demos use synthetic (or JCOA-approved de-identified) data. Real data is loaded into production after the security review (M10.1), or earlier into a JCOA-authorized restricted environment with production-level safeguards (e.g. an import rehearsal).
 4. **Every module ships with its tests and its acceptance criteria met.** A phase is done when all its criteria pass in CI and in a demo to a JCOA coordinator.
 5. **Small vertical slices.** Each phase ends with something a coordinator can click.
 
@@ -59,11 +59,11 @@ Format per module: **Scope** → **Acceptance criteria (AC)** → **Tests**.
 ### Phase 0: Discovery and foundations
 
 **M0.1 Discovery with JCOA**
-- Scope: workshops answering PROJECT_SPEC §8 Q1–Q17; shadow a coordinator for a day; ride along on 2 routes; collect sample (redacted) sheet *structure*, not content.
-- AC: every Q has an answer or an owner and a date; configurable-parameter table (PROJECT_SPEC §7) filled with JCOA values or marked "unknown"; data-protection requirements written (Q10) and signed off by JCOA.
+- Scope: workshops answering PROJECT_SPEC §8 Q1–Q17; shadow a coordinator for a day; ride along on 2 routes; collect the real spreadsheet **layouts** (tabs, column headers, formats, quirks) plus a de-identified sample (PRIVACY_POLICY §4); privacy questions P1–P12 (PRIVACY_POLICY §11).
+- AC: every Q and P has an answer or an owner and a date; configurable-parameter table (PROJECT_SPEC §7) filled with JCOA values or marked "unknown"; JCOA's data-protection obligations (Q10/P2) written and signed off by JCOA; real sheet layouts documented for the import mapping.
 
 **M0.2 Baseline measurement**
-- Scope: from JCOA's current sheets (processed **inside JCOA's environment** or by JCOA staff with our script; we receive only aggregate numbers): stops per route, estimated miles per route, meals per route.
+- Scope: from JCOA's current sheets: stops per route, estimated miles per route, meals per route. Before the platform exists, the computation runs in JCOA's environment (JCOA staff run our script) or in an authorized restricted environment; the outputs are aggregate numbers, which is all this step needs.
 - AC: baseline table for PROJECT_SPEC §10 metrics exists.
 
 **M0.3 Commercial comparison**
@@ -76,11 +76,11 @@ Format per module: **Scope** → **Acceptance criteria (AC)** → **Tests**.
 
 **M0.5 Repository and CI**
 - Scope: monorepo layout (ARCHITECTURE §4), Python (uv, ruff, mypy --strict on domain/optimization), TypeScript (pnpm, eslint, tsc), pre-commit, GitHub Actions (lint, type check, tests, `import-linter`, `gitleaks`, `pip-audit`), Docker Compose dev stack, ADR template, AGENTS.md.
-- AC: `make check` green on clean clone in < 10 min; a failing test or a forbidden import fails CI; secret scanning on.
+- AC: `make check` green on clean clone in < 10 min; a failing test or a forbidden import fails CI; secret scanning and personal-information pattern checks on (T-PRIV-08).
 
 **M0.6 Synthetic data generator**
 - Scope: seeded generator (DATABASE_SCHEMA §9) with presets `tiny` (1 center, 3 routes, 30 stops), `center` (1 center, 10 routes, 250 stops), `full` (6 centers, 51 routes, ~1,000 locations, ~1,100 recipients), `churn` (8 weeks history with +90/−35 monthly).
-- AC: same seed ⇒ byte-identical output (T-SYN-01); statistical shape matches configured targets within 5% (T-SYN-02); no field resembles real data sources (T-SYN-03).
+- AC: same seed ⇒ byte-identical output (T-SYN-01); statistical shape matches configured targets within 5% (T-SYN-02); no field resembles real data sources (T-SYN-03); can emit spreadsheets in JCOA's real layouts with synthetic values once M0.1 documents them (T-SYN-04).
 
 ### Phase 1: Domain core, database, verifier
 
@@ -121,19 +121,19 @@ Format per module: **Scope** → **Acceptance criteria (AC)** → **Tests**.
 ### Phase 3: Data in/out and route migration
 
 **M3.1 Import wizard**
-- Scope: CSV/XLSX upload and Google Sheets (read-only OAuth) → column mapping (auto-suggest) → validation → dry-run diff → commit; idempotent re-import.
-- AC: T-IO-01…09 pass (bad rows reported with row numbers, duplicates detected, re-import creates no duplicates, dry run writes nothing).
+- Scope: CSV/XLSX upload and Google Sheets (read-only OAuth) → column mapping (auto-suggest) → validation → dry-run diff → commit; idempotent re-import. Supports JCOA's actual sheet layouts (from M0.1) and every field JCOA uses, including names, contact details and delivery instructions, written to the encrypted PII tables.
+- AC: T-IO-01…09 pass (bad rows reported with row numbers, duplicates detected, re-import creates no duplicates, dry run writes nothing); a sheet in JCOA's real layout (synthetic values) imports completely, personal fields are encrypted at rest and visible to authorized roles only (T-IO-12, T-SEC-07).
 
 **M3.2 Route migration**
 - Scope: import existing routes with their order and drivers as route version 1; geocode; compute geometry.
 - AC: on synthetic "legacy sheet" fixtures, 100% of stops land on the same route in the same order with the same driver (T-IO-10); any stop that cannot be located is listed, and the route is marked incomplete rather than silently shortened.
 
 **M3.3 Exports**
-- Scope: route lists, printable run sheets (PDF), deliveries, CSV/XLSX; optional push to a designated Google Sheet.
-- AC: export → import round trip is lossless for operational fields (T-IO-11); exports are audited (T-AUD-02); printable sheet contains no more PII than the driver app (T-PRIV-03).
+- Scope: route lists, printable run sheets (PDF), recipient and driver lists, deliveries, CSV/XLSX; optional push to a designated Google Sheet. Exports may include personal data for authorized roles.
+- AC: export → import round trip is lossless, including personal fields for authorized roles (T-IO-11); exports with personal data allowed only for authorized roles and audited (T-IO-13, T-AUD-02); printable sheet contains the same recipient fields as the driver app, no more (T-PRIV-03).
 
 **M3.4 Coordinator UI v1**
-- Scope: login, recipients list/detail, centers, drivers, route list, route map view (read-only), manual reorder/move with live metrics.
+- Scope: login, recipients list/detail (full profile including contact details and instructions for authorized roles), centers, drivers (full profiles), route list, route map view (read-only), manual reorder/move with live metrics.
 - AC: coordinator usability test: add/edit recipient, move a stop, print a route in < 5 min each without help; WCAG AA automated checks pass (axe).
 
 ### Phase 4: Optimization I: sequencing and enrollment
@@ -204,7 +204,7 @@ Format per module: **Scope** → **Acceptance criteria (AC)** → **Tests**.
 - AC: revoked device gets 401 and wipes local data (T-MOB-01); a driver cannot see another driver's run (T-SEC-05).
 
 **M7.2 Today's run, navigation, offline**: run list, stop cards, Google/Apple Maps hand-off, in-app map, service worker caching.
-- AC: full route usable in airplane mode after first load (T-MOB-02, Playwright offline); links respect waypoint limits (T-MOB-03).
+- AC: full route usable in airplane mode after first load (T-MOB-02, Playwright offline); links respect waypoint limits (T-MOB-03); each stop shows the recipient's name or label, address, unit and delivery/access instructions, and a phone only when JCOA enables it (T-MOB-09).
 
 **M7.3 Delivery actions and outbox**: Delivered / Not home / Refused / Problem, undo within 2 min, UUIDv7 events, retry with backoff.
 - AC: 100 taps offline then reconnect → server has exactly 100 events (T-MOB-04); duplicate submits create no duplicates (T-MOB-05); welfare alert within 30 s of sync (T-MOB-06).
@@ -242,14 +242,14 @@ Format per module: **Scope** → **Acceptance criteria (AC)** → **Tests**.
 
 ### Phase 10: Security hardening, pilot, go-live
 
-**M10.1 Security review**: threat model (STRIDE), dependency audit, pen-test (internal or volunteer professional), backup restore drill, data-protection checklist (Q10).
-- AC: no open high/critical findings; restore drill succeeds within 2 h RTO / 24 h RPO; data-flow register matches code (T-PRIV-04 static check).
+**M10.1 Security review**: threat model (STRIDE), dependency audit, pen-test (internal or volunteer professional), backup restore drill, review against PRIVACY_POLICY §5 safeguards and JCOA's confirmed obligations (Q10/P2), integration approvals (PRIVACY_POLICY §6), incident procedure (§8).
+- AC: no open high/critical findings; restore drill succeeds within 2 h RTO / 24 h RPO; data-flow register matches code (T-PRIV-04 static check); every external integration approved by JCOA; key rotation and retention/anonymization jobs verified (T-SEC-08, T-RET-01).
 
-**M10.2 Real data migration (production only)**: JCOA staff run the import in production; reconciliation report.
-- AC: counts and route compositions match the source sheets 100% (reconcile report signed by coordinator).
+**M10.2 Real data migration**: optional import rehearsal with JCOA's real sheets in a JCOA-authorized restricted environment (ARCHITECTURE §8), then the production import, run by authorized JCOA staff or by developers with JCOA's authorization; reconciliation report.
+- AC: counts, personal fields and route compositions match the source sheets 100% (reconcile report signed by coordinator, T-ACC-01, T-ACC-02); authorized exports work on real data (T-ACC-04); the rehearsal environment, if used, is deleted at its agreed end date.
 
 **M10.3 Pilot**: one senior center for 4 weeks, routes **unchanged** (no optimization), parallel with the old process for week 1.
-- AC: zero missed recipients attributable to the system; coordinators' daily setup time measured; driver feedback collected.
+- AC: day 1 routes identical to JCOA's sheets (T-ACC-03); zero missed recipients attributable to the system; coordinators' daily setup time measured; driver feedback collected.
 
 **M10.4 Controlled optimization pilot**: for the pilot center, one proposal with budget ≤ 5%, reviewed with drivers before approval.
 - AC: miles reduced as predicted ±10% (planned vs actual); no complaints about unexpected driver changes.
@@ -261,7 +261,7 @@ Format per module: **Scope** → **Acceptance criteria (AC)** → **Tests**.
 
 - Acceptance criteria met; tests listed in TEST_CASES.md implemented and green in CI.
 - Types checked; lint clean; coverage targets met (NFR-8).
-- No PII in logs (log-scrubbing test); new outbound calls listed in the data-flow register.
+- Follows [PRIVACY_POLICY.md](PRIVACY_POLICY.md): no personal data in logs (log-scrubbing test) or in committed files; new outbound calls approved and listed in the data-flow register; features handling real data have role checks and audit.
 - Docs updated (API schema, user help for new screens, ADR if a decision was made).
 - Demo to JCOA product owner using synthetic data.
 

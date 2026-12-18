@@ -1,6 +1,6 @@
 # JCOA Delivery Management: Architecture
 
-Status: Draft 0.1 · Requirements: [PROJECT_SPEC.md](PROJECT_SPEC.md) · Math: [MATH_SPEC.md](MATH_SPEC.md) · Data: [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md)
+Status: Draft 0.1 · Requirements: [PROJECT_SPEC.md](PROJECT_SPEC.md) · Data policy: [PRIVACY_POLICY.md](PRIVACY_POLICY.md) · Math: [MATH_SPEC.md](MATH_SPEC.md) · Data: [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md)
 
 ---
 
@@ -10,7 +10,7 @@ Ranked. When two conflict, the higher one wins.
 
 1. **Correctness of operations.** Nobody is missed, nobody gets two deliveries, no unavailable driver is assigned (invariants I1–I4). This must be enforced *outside* the solver, so a solver bug cannot reach a driver.
 2. **Stability.** Routes are long-lived assets; change is a deliberate, reviewed act.
-3. **Privacy and security** of senior recipients' personal data.
+3. **Privacy and security** of recipients' and drivers' personal data, **while fully supporting production use of that real data** (import, profiles, geocoding, routing, navigation, records, exports). Canonical rules: [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
 4. **Low operating cost and low operational burden** for a non-profit with little IT staff.
 5. **Testability and maintainability**: pure, deterministic domain and optimization code; thin adapters.
 6. **Performance**: modest scale (≈ 1,100 recipients, 51 routes, ~60 drivers, ~10 users at once). We do not design for internet scale.
@@ -195,14 +195,15 @@ A proposal is **stale** if any input it was built from changed after its snapsho
 |---|---|
 | Authentication | OIDC SSO for staff (Google Workspace or Microsoft Entra), fallback local accounts with Argon2id + TOTP. Drivers: device enrollment link issued by coordinator → long-lived refresh token bound to device + 4–6 digit PIN; revocable |
 | Authorization | RBAC roles + row-level rules in the service layer (driver sees runs where `driver_id = me AND service_date ∈ window`). Policy tests for every endpoint |
-| Personal data | `recipient_pii` table, separate from operational tables; sensitive columns encrypted with envelope encryption (data key encrypted by a key in the host's KMS or a file-based key outside the DB). Optimizer and analytics never read PII |
+| Personal data | `recipient_pii` table, separate from operational tables; sensitive columns encrypted with envelope encryption (data key encrypted by a key in the host's KMS or a file-based key outside the DB). The optimizer and analytics don't need personal data and don't read it (minimization); the coordinator UI, driver app and authorized exports read and decrypt it for users whose role allows it |
+| Exports | Role-restricted; exports containing personal data are audited with row counts; downloads over TLS; files generated on demand, not kept on the server beyond a short expiry |
 | Transport | TLS everywhere (Caddy auto-certificates), HSTS |
 | At rest | Encrypted disk; encrypted backups (restic/pgBackRest to object storage) |
 | Audit | `audit_log` written in the same transaction as the change; append-only (DB role without UPDATE/DELETE) |
 | Photos | Private bucket, short-lived signed URLs, EXIF stripped on device and again server-side, retention job |
 | Secrets | Environment / secret manager; never in repo; `gitleaks` in CI |
 | Dependencies | Renovate/Dependabot, `pip-audit`, `npm audit`; pinned versions |
-| Development data | Synthetic generator only; CI fails if fixtures match patterns of real data imports (e.g. file names, known columns) |
+| Development data | Synthetic (or JCOA-approved de-identified) data by default, per PRIVACY_POLICY §4 and §7; CI runs secret scanning and personal-information pattern checks on committed files (T-PRIV-08). Synthetic fixtures copy the *layout* of JCOA's real sheets so real imports are exercised without real values |
 
 ## 8. Deployment and cost
 
@@ -219,20 +220,31 @@ A proposal is **stale** if any input it was built from changed after its snapsho
 
 Alternative: managed PaaS (Render/Fly/Railway + managed Postgres) ≈ $60–120/month with less ops; OSRM still needs a container with enough RAM.
 
-Environments: `dev` (laptop, Docker Compose, synthetic data, small OSRM extract), `staging` (synthetic data only), `production` (real data). **Real data exists only in production.**
+Environments (data rules in [PRIVACY_POLICY.md §4](PRIVACY_POLICY.md)):
+
+| Environment | Data | Notes |
+|---|---|---|
+| `dev` | Synthetic | Laptop, Docker Compose, small OSRM extract |
+| `staging` | Synthetic or JCOA-approved de-identified | Same images and config as production |
+| `restricted` *(optional)* | Real, with JCOA's written authorization | For import rehearsal, user acceptance testing or incident diagnosis. Production-level controls (SSO, RBAC, encryption, audit), named users, deleted at the agreed end date. Can be a temporary copy of the production stack in the same hosting account |
+| `production` | Real | Full safeguards |
+
+The production stack is designed for real data from the start (import of JCOA's actual sheets, encrypted PII, role-based views, authorized exports); nothing in the architecture assumes data is synthetic.
 
 ## 9. Data-flow register (what leaves our servers)
 
-Every outbound call must be listed here and implemented only in an adapter module (`routing/`, `geocoding/`, `integrations/`). CI checks that HTTP clients are imported only in those packages.
+Every outbound call must be listed here and implemented only in an adapter module (`routing/`, `geocoding/`, `integrations/`). CI checks that HTTP clients are imported only in those packages. Allowed fields per service type and the approval process for new integrations: [PRIVACY_POLICY.md §6](PRIVACY_POLICY.md).
 
 | Data | Destination | When | Personal data? |
 |---|---|---|---|
-| Street address (no name, no unit) | Geocoder | New/changed address | Address only |
+| Street address, city, state, ZIP (no name; unit only if needed for a match) | Geocoder (approved provider) | New/changed address | Address only |
 | Coordinates | OSRM (self-hosted, inside our network) | Matrix/route | No (stays internal) |
 | Coordinates or address | Google/Apple Maps on driver's phone | Driver taps Navigate | Address only, driver-initiated |
 | Spreadsheet rows | Google Sheets | Coordinator-initiated import/export | Yes; coordinator's OAuth, scoped |
 | Map tile coordinates | Tile provider | Map display | No |
 | Email (SSO identity) | IdP | Login | Staff identity only |
+| Encrypted backups, delivery photos | Object storage provider | Nightly / on upload | Yes, encrypted; provider terms reviewed |
+| Real personal or sensitive operational data | External AI services | **Not allowed** unless JCOA authorizes a specific use with safeguards (PRIVACY_POLICY §6) | — |
 
 ## 10. Observability
 
@@ -240,7 +252,7 @@ Structured JSON logs without PII (IDs only); request IDs; metrics (job durations
 
 ## 11. Architecture decision records to write
 
-ADR-001 modular monolith · ADR-002 Python/FastAPI · ADR-003 OSRM self-hosted · ADR-004 OR-Tools + independent verifier · ADR-005 proposals instead of direct writes · ADR-006 Postgres job queue · ADR-007 PWA driver app · ADR-008 no two-way Sheets sync in v1 · ADR-009 PII separation and field encryption. Each in `docs/adr/` using the Nygard template.
+ADR-001 modular monolith · ADR-002 Python/FastAPI · ADR-003 OSRM self-hosted · ADR-004 OR-Tools + independent verifier · ADR-005 proposals instead of direct writes · ADR-006 Postgres job queue · ADR-007 PWA driver app · ADR-008 no two-way Sheets sync in v1 · ADR-009 PII separation and field encryption · ADR-010 environments and data handling (production real data, synthetic development data, authorized restricted environment). Each in `docs/adr/` using the Nygard template.
 
 ## 12. Risks
 
@@ -249,6 +261,8 @@ ADR-001 modular monolith · ADR-002 Python/FastAPI · ADR-003 OSRM self-hosted �
 | OSM data errors (gated roads, wrong one-ways) | Medium | Coordinator can pin locations and set per-location "approach point"; report road issues; optional commercial provider |
 | Optimizer moves too many people → staff lose trust | Medium | Proposals only, disruption budget, locks, continuity first by default |
 | Drivers' phones / connectivity | High | Offline-first PWA, printable run sheets as backup |
-| Real data leaks into dev or AI tools | Medium | Policy (AGENTS.md), synthetic generator, CI checks, separate environments |
+| Real data leaks into dev, Git or AI tools | Medium | PRIVACY_POLICY §7–§8, synthetic generator, CI pattern and secret scanning, separate environments |
+| Privacy controls so tight that staff work around them (e.g. exporting to personal spreadsheets) | Medium | Real data fully supported in production (PRIVACY_POLICY §3); role-based exports instead of blanket bans; usability tests with coordinators |
+| Real JCOA sheets differ from assumed layout | High | Get real column layouts early (M0.1); import rehearsal in a restricted environment (M10.2) |
 | Unclear reimbursement rules | High | Policy objects with versions; nothing hard-coded; finance sign-off before go-live |
 | Key person dependency | Medium | Docs, ADRs, tests, plain stack |

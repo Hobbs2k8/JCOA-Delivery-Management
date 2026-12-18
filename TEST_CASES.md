@@ -17,9 +17,10 @@ Status: Draft 0.1 · Requirements: [PROJECT_SPEC.md](PROJECT_SPEC.md) · Math: [
 | Performance | pytest-benchmark | NFR-1…3 timings | `full` preset |
 | Security | pytest policy matrix, ZAP baseline, static checks | RBAC, PII flows | synthetic |
 | Acceptance | Demo scripts | Phase AC with JCOA | synthetic |
+| Production acceptance | Reconciliation scripts, coordinator sign-off | Real import, real routes, pilot (DEVELOPMENT_PLAN M10.2–M10.4) | Real data, **in production or an authorized restricted environment only** |
 
 Conventions:
-- **All test data is synthetic.** Fixtures in `tests/fixtures/` are generated or hand-written; never derived from real records.
+- **Test data follows [PRIVACY_POLICY.md §4, §7](PRIVACY_POLICY.md).** Automated tests and fixtures in `tests/fixtures/` use synthetic (or JCOA-approved de-identified) data and are never derived from real records. Tests of features that handle real data (imports of JCOA's layouts, personal fields, exports, driver instructions) use **synthetic values in realistic formats**: the features are tested in full, only the values are fake. Checks against real data happen only in production acceptance.
 - Determinism: tests that run a solver use iteration/solution limits and a fixed seed, never wall-clock limits.
 - Units in hand examples: unless stated, distances = travel times = abstract units, service time 0, open routes (end at sink), and $c_{ij} = d_{ij}$. "Line" instances place points on a number line with $d(x,y) = \lvert x - y \rvert$.
 - Every test ID below must exist in code as a test whose name or marker includes the ID (e.g. `@pytest.mark.tid("T-INS-03")`). CI fails if an ID listed here has no test (traceability check).
@@ -30,7 +31,8 @@ Conventions:
 |---|---|---|
 | T-SYN-01 | Generate `full` twice with seed 42 | Byte-identical output |
 | T-SYN-02 | Generate `full` | Locations within 5% of target count; 51 routes; mean meals/route within 5% of target |
-| T-SYN-03 | Scan generated data | No value matches deny-list patterns (real-data file headers, known real domains); every row flagged synthetic |
+| T-SYN-03 | Scan generated data | Values come only from the generator's fake lists and random draws (no copied real records, real email domains or real phone ranges, e.g. phones use the reserved 555-01xx range); every row flagged synthetic. Column headers may match JCOA's real layouts |
+| T-SYN-04 | Generate a workbook in JCOA's real layout (from M0.1) | Same tabs, headers and formats as the real layout; all values synthetic; imports cleanly via M3.1 |
 | T-DB-01 | Insert two overlapping `recipient_route_assignment` rows for one recipient | Exclusion violation |
 | T-DB-02 | Two regular drivers for one route, overlapping dates | Exclusion violation |
 | T-DB-03 | Two route versions with overlapping validity | Exclusion violation |
@@ -213,7 +215,9 @@ The 6 assignments cost: XYZ 6, XZY 11, YXZ **5**, YZX 9, ZXY 7, ZYX 6. Expected:
 | T-IO-08 | Google Sheet (fake API) | Same result as equivalent CSV |
 | T-IO-09 | Formula injection (`=HYPERLINK(...)`) in a cell | Stored as text; exports escape leading `= + - @` |
 | T-IO-10 | Legacy route sheet fixture | 100% same stops, order, driver |
-| T-IO-11 | Export → import round trip | Operational fields identical |
+| T-IO-11 | Export → import round trip (authorized role) | Operational and personal fields identical |
+| T-IO-12 | Workbook in JCOA's real layout with synthetic values for every field (names, phones, emergency contacts, addresses, units, access and delivery instructions, drivers' contacts) | All rows and fields imported; personal fields stored encrypted (raw DB read shows ciphertext); coordinator sees the full profile; geocoding and routing run on the imported addresses |
+| T-IO-13 | Export recipient list with names and phones | Coordinator and administrator: allowed, audited with row count; driver, center staff, auditor: refused unless the role is granted export rights |
 
 ## 5. Daily operations, availability, mobile, dashboard
 
@@ -241,6 +245,7 @@ The 6 assignments cost: XYZ 6, XZY 11, YXZ **5**, YZX 9, ZXY 7, ZYX 6. Expected:
 | T-MOB-06 | Not home for welfare-check recipient | Dashboard alert ≤ 30 s after sync |
 | T-MOB-07 | Photo upload | No EXIF GPS; ≤ 300 KB |
 | T-MOB-08 | Local data older than retention | Deleted at app open |
+| T-MOB-09 | Driver opens an assigned stop | Shows recipient name or display label (per setting), address, unit, access and delivery instructions, meal details; phone shown only when the program setting enables it; nothing for stops on other drivers' runs |
 | T-DASH-01 | Event recorded | Progress updated ≤ 30 s |
 | T-DASH-02 | Center staff user | Sees only their center's runs |
 | T-DASH-03 | Map | Route lines and stop states match DB |
@@ -284,16 +289,20 @@ Policy defaults for these tests: basis = lesser, no home/return legs, rounding h
 | T-SEC-04 | Signed photo URL after expiry | 403 |
 | T-SEC-05 | Driver requests another driver's run | 404/403 |
 | T-SEC-06 | Driver requests tomorrow's run beyond look-ahead | Refused |
+| T-SEC-07 | Field-level visibility by role | Coordinator/admin: full recipient and driver profiles; center staff: their center's routes and meal counts, names only if granted; auditor: records without decrypted contact fields unless granted; driver: T-MOB-09 fields only |
+| T-SEC-08 | Rotate the data-encryption key | All encrypted columns re-encrypted; old key retired; application still reads every record |
+| T-RET-01 | Recipient ended longer ago than the configured retention | Identity fields replaced by a tombstone; delivery history kept with pseudonymous IDs; audit entry written |
 | T-AUD-01 | Every write service | Writes an audit row in the same transaction (rollback → no audit row) |
 | T-AUD-02 | Export | Audit row with row count, no PII in log |
 | T-AUD-03 | Tamper with an audit row | Hash-chain verification job fails |
 | T-PRIV-01 | Routing requests | Contain coordinates only |
 | T-PRIV-02 | Geocoding requests | Contain address fields only (no name, phone, notes) |
-| T-PRIV-03 | Printable run sheet | Contains only driver-app-level fields |
+| T-PRIV-03 | Printable run sheet | Contains the same recipient fields as the driver app (T-MOB-09), no more |
 | T-PRIV-04 | Static check | HTTP client imports only in adapter packages; each adapter in data-flow register |
 | T-PRIV-05 | Application logs during e2e run | No PII patterns (names from fixture list, phones) |
 | T-PRIV-06 | `optimizer_ro` DB role | Cannot SELECT from PII tables |
 | T-PRIV-07 | Retention job | Photos past `delete_after` removed from DB and storage |
+| T-PRIV-08 | CI scan of a commit adding a fixture with a phone number outside the reserved fake range, an email on a non-test domain, or a secret | CI fails with the file and line; synthetic fixtures pass |
 
 ## 8. Acceptance demos (per phase)
 
@@ -304,3 +313,14 @@ Each phase closes with a scripted demo on synthetic data, recorded with checklis
 - **Phase 6:** mark a driver sick for 2 days → uncovered alert → accept top substitute → runs updated → day 3 regular driver back.
 - **Phase 7:** driver completes 10 synthetic stops offline, reconnects → dashboard shows all 10.
 - **Phase 9:** produce a month's reimbursement report with a mid-month rate change; finance reviewer checks 3 lines by hand.
+
+## 9. Production acceptance (real data)
+
+Run in production, or in a JCOA-authorized restricted environment, by authorized people (PRIVACY_POLICY §4). Results are recorded as counts and pass/fail, not copies of the data.
+
+| ID | Scenario | Expected |
+|---|---|---|
+| T-ACC-01 | Import JCOA's actual sheets (M10.2) | Reconciliation: recipient, driver and route counts, personal fields and route compositions match the source 100%; coordinator signs off |
+| T-ACC-02 | Geocode the real addresses | Share confirmed automatically reported; every unconfirmed address on the needs-location list, none routed silently |
+| T-ACC-03 | Day 1 of pilot with the imported routes | Routes, order and drivers identical to JCOA's sheets; drivers see correct names, addresses and instructions |
+| T-ACC-04 | Authorized export of a real route list | Works for coordinators; audit entry present; file matches the screen |
